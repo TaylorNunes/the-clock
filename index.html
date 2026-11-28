@@ -157,10 +157,59 @@
 				var margin = 1.15;
 				// distance from the front face plane (x = 0.5) needed to fit width and height
 				var dist = Math.max((halfWidth * margin) / tanH, (0.9 * margin) / tanV);
-				camera.position.set(0.5 + dist, 0, 0);
-				camera.lookAt(0, 0, 0);
+				camRadius = 0.5 + dist;
 				camera.updateProjectionMatrix();
+				placeCamera();
 			}
+
+			// ---------------------------------------------------------------
+			// Drag to orbit the camera; after IDLE_MS without input it eases back
+			// to the home view (straight on, from +x).
+			// ---------------------------------------------------------------
+			var camRadius = 10;
+			var view = { yaw: 0, pitch: 0 };          // radians; 0,0 = home
+			var DRAG_SPEED = 0.006;                    // radians per pixel
+			var MAX_PITCH = THREE.MathUtils.degToRad(80);
+			var IDLE_MS = 3000, RETURN_TAU = 450;      // wait, then ease back (time constant in ms)
+			var dragging = false, lastX = 0, lastY = 0, lastInput = -Infinity;
+
+			function placeCamera() {
+				var cp = Math.cos(view.pitch);
+				camera.position.set(camRadius * cp * Math.cos(view.yaw), camRadius * Math.sin(view.pitch), camRadius * cp * Math.sin(view.yaw));
+				camera.lookAt(0, 0, 0);
+			}
+
+			var canvas = renderer.domElement;
+			canvas.style.touchAction = 'none';
+			canvas.style.cursor = 'grab';
+			canvas.addEventListener('pointerdown', function (e) {
+				dragging = true; lastX = e.clientX; lastY = e.clientY; lastInput = performance.now();
+				canvas.setPointerCapture(e.pointerId);
+				canvas.style.cursor = 'grabbing';
+			});
+			canvas.addEventListener('pointermove', function (e) {
+				if (!dragging) return;
+				view.yaw += (e.clientX - lastX) * DRAG_SPEED;
+				view.yaw = Math.atan2(Math.sin(view.yaw), Math.cos(view.yaw));   // keep in (-pi, pi] so the return takes the short way
+				view.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, view.pitch + (e.clientY - lastY) * DRAG_SPEED));
+				lastX = e.clientX; lastY = e.clientY; lastInput = performance.now();
+			});
+			function endDrag() { dragging = false; lastInput = performance.now(); canvas.style.cursor = 'grab'; }
+			canvas.addEventListener('pointerup', endDrag);
+			canvas.addEventListener('pointercancel', endDrag);
+
+			var lastFrame = performance.now();
+			function updateView(t) {
+				var dt = Math.min(100, t - lastFrame);
+				lastFrame = t;
+				if (!dragging && t - lastInput > IDLE_MS && (view.yaw !== 0 || view.pitch !== 0)) {
+					var k = Math.exp(-dt / RETURN_TAU);
+					view.yaw *= k; view.pitch *= k;
+					if (Math.abs(view.yaw) < 1e-4 && Math.abs(view.pitch) < 1e-4) { view.yaw = 0; view.pitch = 0; }
+				}
+				placeCamera();
+			}
+
 			window.addEventListener('resize', resize);
 			resize();
 
@@ -246,6 +295,7 @@
 					? 'digit ' + frozenDigit + ' (' + B12[frozenDigit] + ')'
 					: B12[digits[0]] + B12[digits[1]] + ':' + B12[digits[2]] + B12[digits[3]] + ':' + B12[digits[4]] + B12[digits[5]];
 				if (text !== lastText) { readout.textContent = text; lastText = text; }
+				updateView(t);
 				renderer.render(scene, camera);
 			}
 			requestAnimationFrame(frame);
