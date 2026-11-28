@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html>
+	<head>
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<title>The Clock Face</title>
+		<style>
+			html, body { margin: 0; height: 100%; background: #15171c; overflow: hidden; }
+			svg { display: block; width: 100vw; height: 100vh; }
+		</style>
+	</head>
+	<body>
+		<svg id="face" viewBox="-100 -100 200 200" preserveAspectRatio="xMidYMid meet"></svg>
+		<script>
+		(function () {
+			'use strict';
+
+			// Minimal analog face: the twelve base-12 glyphs from index.html (digit n is
+			// what a cube shows after n tumbles), placed around a ring, plus three hands.
+			var INK = '#ece6d6';
+			var RING = 72;        // distance of glyph centres from the middle
+			var HALF = 5.5;       // half-size of a glyph's square
+			var STROKE = 2.4;     // glyph stroke width
+
+			// Segments within a glyph's square: t/b/l/r edges, v/h centre lines.
+			var GLYPHS = ['tv', 'tr', 'trb', 'rh', 'rb', 'lrb', 'bv', 'lb', 'tlb', 'lh', 'tl', 'tlr'];
+			var SEG = {
+				t: [-1, -1,  1, -1], b: [-1,  1,  1,  1],
+				l: [-1, -1, -1,  1], r: [ 1, -1,  1,  1],
+				v: [ 0, -1,  0,  1], h: [-1,  0,  1,  0]
+			};
+
+			var NS = 'http://www.w3.org/2000/svg';
+			var svg = document.getElementById('face');
+			function el(name, attrs, parent) {
+				var e = document.createElementNS(NS, name);
+				for (var k in attrs) e.setAttribute(k, attrs[k]);
+				(parent || svg).appendChild(e);
+				return e;
+			}
+
+			var glyphs = el('g', { stroke: INK, 'stroke-width': STROKE, 'stroke-linecap': 'square', fill: 'none' });
+			GLYPHS.forEach(function (segs, n) {
+				var a = n * Math.PI / 6;
+				var cx = RING * Math.sin(a), cy = -RING * Math.cos(a);
+				segs.split('').forEach(function (s) {
+					var p = SEG[s];
+					el('line', { x1: cx + p[0] * HALF, y1: cy + p[1] * HALF, x2: cx + p[2] * HALF, y2: cy + p[3] * HALF }, glyphs);
+				});
+			});
+
+			function hand(length, width) {
+				return el('line', { x1: 0, y1: 0, x2: 0, y2: -length, stroke: INK, 'stroke-width': width, 'stroke-linecap': 'butt' });
+			}
+			var hourHand = hand(38, 6);
+			var minHand = hand(58, 2.4);
+			var secHand = hand(58, 0.8);
+
+			// Time source: ?speed=N runs N times faster, ?start=HH:MM:SS sets the virtual start time.
+			var params = new URLSearchParams(location.search);
+			var speed = Math.max(0.01, parseFloat(params.get('speed')) || 1);
+			var realStart = Date.now(), virtualStart = realStart;
+			if (params.get('start')) {
+				var p = params.get('start').split(':').map(function (s) { return parseInt(s, 10) || 0; });
+				var d0 = new Date();
+				d0.setHours(p[0] || 0, p[1] || 0, p[2] || 0, 0);
+				virtualStart = d0.getTime();
+			}
+			function now() { return new Date(virtualStart + (Date.now() - realStart) * speed); }
+
+			var lastSec = -1;
+			function frame() {
+				requestAnimationFrame(frame);
+				var d = now(), s = d.getSeconds(), m = d.getMinutes(), h = d.getHours();
+				if (s === lastSec) return;
+				lastSec = s;
+				secHand.setAttribute('transform', 'rotate(' + s * 6 + ')');
+				minHand.setAttribute('transform', 'rotate(' + (m * 6 + s / 10) + ')');
+				hourHand.setAttribute('transform', 'rotate(' + ((h % 12) * 30 + m / 2) + ')');
+			}
+			requestAnimationFrame(frame);
+		})();
+		</script>
+	</body>
+</html>
