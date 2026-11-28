@@ -223,12 +223,26 @@
 			}
 			canvas.addEventListener('pointerup', endPointer);
 			canvas.addEventListener('pointercancel', endPointer);
+			// Mouse wheel, two-finger trackpad scroll, and trackpad pinch (Chrome/Firefox/Edge report a
+			// pinch as a wheel event with ctrlKey set and small deltas, so it gets a bigger multiplier).
+			var PINCH_SPEED = 0.01;
 			canvas.addEventListener('wheel', function (e) {
-				e.preventDefault();
+				e.preventDefault();                                                  // also stops browser page-zoom on pinch
 				var lines = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;   // normalise line/page scrolling to pixels
-				zoomBy(e.deltaY * lines * WHEEL_SPEED);                              // scroll down = zoom out
+				zoomBy(e.deltaY * lines * (e.ctrlKey ? PINCH_SPEED : WHEEL_SPEED)); // scroll down / pinch in = zoom out
 				lastInput = performance.now();
 			}, { passive: false });
+
+			// Safari reports trackpad pinch as gesture events with a cumulative scale instead.
+			var gestureScale = 1;
+			canvas.addEventListener('gesturestart', function (e) { e.preventDefault(); gestureScale = 1; lastInput = performance.now(); });
+			canvas.addEventListener('gesturechange', function (e) {
+				e.preventDefault();
+				if (e.scale > 0) zoomBy(-Math.log(e.scale / gestureScale));          // fingers apart = zoom in
+				gestureScale = e.scale;
+				lastInput = performance.now();
+			});
+			canvas.addEventListener('gestureend', function (e) { e.preventDefault(); lastInput = performance.now(); });
 
 			var lastFrame = performance.now();
 			function updateView(t) {
