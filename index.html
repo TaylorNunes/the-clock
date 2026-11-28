@@ -3,7 +3,7 @@
 	<head>
 		<meta charset="utf-8">
 		<meta name="viewport" content="width=device-width, initial-scale=1">
-		<title>The Quanterion Clock</title>
+		<title>The Clock</title>
 		<style>
 			html, body { margin: 0; height: 100%; background: #15171c; overflow: hidden; }
 			canvas { display: block; }
@@ -54,7 +54,7 @@
 			}
 			var closesLoop = Math.abs(Math.abs(Q[12].w) - 1) < 1e-9;
 			console.assert(closesLoop, 'Q[12] should be the identity rotation', Q[12]);
-			console.log('Quanterion clock: 12 tumbles return to identity =', closesLoop);
+			console.log('The Clock: 12 tumbles return to identity =', closesLoop);
 			Q.length = 12;
 
 			// ---------------------------------------------------------------
