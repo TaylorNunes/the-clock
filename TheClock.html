@@ -2,79 +2,254 @@
 <html>
 	<head>
 		<meta charset="utf-8">
-		<title>The Clock.js app</title>
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<title>The Quanterion Clock</title>
 		<style>
-			body { margin: 0; }
+			html, body { margin: 0; height: 100%; background: #15171c; overflow: hidden; }
 			canvas { display: block; }
+			#readout {
+				position: fixed; left: 0; right: 0; bottom: 16px;
+				text-align: center; color: #8a909c;
+				font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+				letter-spacing: 0.15em; pointer-events: none;
+			}
 		</style>
 	</head>
 	<body>
+		<div id="readout"></div>
 		<script src="js/three.js"></script>
 		<script>
+		(function () {
+			'use strict';
 
-            
+			// ---------------------------------------------------------------
+			// Glyphs: the exact 5x5 bitmaps from img/0.png, img/1.png, img/2.png
+			// (embedded so the clock also works when opened from file://).
+			// ---------------------------------------------------------------
+			var GLYPHS = {
+				T: ['.....', '.###.', '..#..', '..#..', '.....'],   // img/0.png
+				L: ['.....', '.#...', '.#...', '.###.', '.....'],   // img/1.png
+				N: ['.....', '.###.', '.#.#.', '.#.#.', '.....']    // img/2.png (drawn as an upside-down U)
+			};
+
+			// ---------------------------------------------------------------
+			// Geometry of the number system.
+			// Camera sits on +x looking at the origin: screen up = +y, screen right = -z.
+			// Each +1 is ONE 90-degree tumble; the direction cycles right, up, left, down.
+			// ---------------------------------------------------------------
+			var X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
+			var HALF_PI = Math.PI / 2;
+			var MOVES = [
+				{ name: 'right', axis: Y, angle: +HALF_PI },  // front face (+x) rolls to screen right (-z)
+				{ name: 'up',    axis: Z, angle: +HALF_PI },  // front face rolls up (+y)
+				{ name: 'left',  axis: Y, angle: -HALF_PI },
+				{ name: 'down',  axis: Z, angle: -HALF_PI }
+			];
+
+			// Q[n] = MOVE[n-1] * ... * MOVE[0]  (world-frame premultiply)
+			var Q = [new THREE.Quaternion()];
+			for (var n = 0; n < 12; n++) {
+				var step = new THREE.Quaternion().setFromAxisAngle(MOVES[n % 4].axis, MOVES[n % 4].angle);
+				Q.push(Q[n].clone().premultiply(step));
+			}
+			var closesLoop = Math.abs(Math.abs(Q[12].w) - 1) < 1e-9;
+			console.assert(closesLoop, 'Q[12] should be the identity rotation', Q[12]);
+			console.log('Quanterion clock: 12 tumbles return to identity =', closesLoop);
+			Q.length = 12;
+
+			// ---------------------------------------------------------------
+			// Renderer / scene
+			// ---------------------------------------------------------------
+			var renderer = new THREE.WebGLRenderer({ antialias: true });
+			renderer.setPixelRatio(window.devicePixelRatio || 1);
+			renderer.setClearColor(0x15171c);
+			document.body.appendChild(renderer.domElement);
+
 			var scene = new THREE.Scene();
-            var camera = new THREE.PerspectiveCamera( 75, window.innerWidth / window.innerHeight, 0.1, 1000 );
+			var camera = new THREE.PerspectiveCamera(40, 1, 0.1, 1000);
+			camera.up.set(0, 1, 0);
 
-            var renderer = new THREE.WebGLRenderer();
-            renderer.setSize( window.innerWidth, window.innerHeight );
-            document.body.appendChild( renderer.domElement );
-            
-            //var colors = [0xC41E3A, 0x009E60, 0x0051BA, 0xFF5800, 0xFFD500, 0xFFFFFF];
-            //var faceMaterials = colors.map(function(c) { return new THREE.MeshLambertMaterial({ color: c , ambient: c });});
-            //var cubeMaterials = new THREE.MeshFaceMaterial(faceMaterials);
+			scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+			var keyLight = new THREE.DirectionalLight(0xffffff, 0.6);
+			keyLight.position.set(6, 5, -3);
+			scene.add(keyLight);
 
-            var materials = [
-                new THREE.MeshBasicMaterial({map: new THREE.TextureLoader().load("img/0.png")}),
-                new THREE.MeshBasicMaterial({map: new THREE.TextureLoader().load("https://i.imgur.com/8w6LAV6.png")}),
-                new THREE.MeshBasicMaterial({map: new THREE.TextureLoader().load("https://i.imgur.com/aVCY4ne.png")}),
-                new THREE.MeshBasicMaterial({map: new THREE.TextureLoader().load("img/2.png")}),
-                new THREE.MeshBasicMaterial({map: new THREE.TextureLoader().load("https://i.imgur.com/nVAIICM.png")}),
-                new THREE.MeshBasicMaterial({map: new THREE.TextureLoader().load("img/1.png")})
-            ];
+			// ---------------------------------------------------------------
+			// Face textures. rotationCW is how far the glyph is turned (clockwise)
+			// on its face so that digits 0, 1, 2 read: T upright, L 180, U 90 CCW.
+			// ---------------------------------------------------------------
+			var FACE_COLOR = '#ece6d6', INK = '#1d2028';
 
-            var geometry = new THREE.BoxGeometry();
-            //var geometry2 = new THREE.BoxBufferGeometry(200, 200, 200);
-            var material = new THREE.MeshBasicMaterial( { color: 0x883300 } );
-            var cube = new THREE.Mesh( geometry, new THREE.MeshFaceMaterial(materials) );
-            scene.add( cube );
-            camera.position.x = 5;
-            camera.lookAt(0,0,0);
+			function glyphTexture(rows, rotationCW) {
+				var cell = 16, size = rows.length * cell;
+				var c = document.createElement('canvas');
+				c.width = c.height = size;
+				var g = c.getContext('2d');
+				g.fillStyle = FACE_COLOR;
+				g.fillRect(0, 0, size, size);
+				g.translate(size / 2, size / 2);
+				g.rotate(rotationCW * Math.PI / 180);   // canvas rotation is clockwise on screen
+				g.translate(-size / 2, -size / 2);
+				g.fillStyle = INK;
+				for (var y = 0; y < rows.length; y++)
+					for (var x = 0; x < rows[y].length; x++)
+						if (rows[y][x] === '#') g.fillRect(x * cell, y * cell, cell, cell);
+				var tex = new THREE.CanvasTexture(c);
+				tex.magFilter = THREE.NearestFilter;
+				tex.minFilter = THREE.NearestFilter;
+				tex.generateMipmaps = false;
+				return tex;
+			}
 
+			var blankMat = new THREE.MeshLambertMaterial({ color: 0x3a3f4b });
+			function glyphMat(rows, rot) { return new THREE.MeshLambertMaterial({ map: glyphTexture(rows, rot) }); }
+			// BoxGeometry material order: +x, -x, +y, -y, +z, -z
+			var CUBE_MATERIALS = [
+				glyphMat(GLYPHS.T, 0),    // +x : T      (digits 0, 3, 6, 9)
+				blankMat,                 // -x
+				blankMat,                 // +y
+				glyphMat(GLYPHS.N, 90),   // -y : U      (digits 2, 5, 8, 11)
+				glyphMat(GLYPHS.L, 180),  // +z : L      (digits 1, 4, 7, 10)
+				blankMat                  // -z
+			];
 
-            var axesHelper = new THREE.AxesHelper( 5 );
-            scene.add( axesHelper );
+			var boxGeo = new THREE.BoxGeometry(1, 1, 1);
+			var edgeGeo = new THREE.EdgesGeometry(boxGeo);
+			var edgeMat = new THREE.LineBasicMaterial({ color: 0x15171c });
 
-            const s=Math.sqrt(2);
-            
-            const quaternionT = new Array(12);
-            let w = [1,-0.707,0.5,0.707,-0.5,0,0,0,0.5,0.707,-0.5,-0.707];
-let x = [0,0,0.5,0.707,-0.5,-0.707,1,-0.707,-0.5,-0.707,0.5,0];
-let y = [0,0.707,-0.5,0,0.5,0.707,0,0,0.5,0,0.5,0];
-let z = [0,0,0.5,0,0.5,0,0,0.707,0.5,0,-0.5,-0.707];
-            for(let i=0;i<12;i++){
-                quaternionT[i] = new THREE.Quaternion(x[i],y[i],z[i],w[i]);   
-            }
-            console.log(quaternionT );
+			// ---------------------------------------------------------------
+			// Layout: HH:MM:SS, two cubes per group, laid out along screen-x (= -z).
+			// ---------------------------------------------------------------
+			var PAIR_GAP = 1.3, GROUP_GAP = 2.4;
+			// screen-x of each cube centre, then centred on 0
+			var screenXs = [0, PAIR_GAP, PAIR_GAP + GROUP_GAP, 2 * PAIR_GAP + GROUP_GAP,
+				2 * PAIR_GAP + 2 * GROUP_GAP, 3 * PAIR_GAP + 2 * GROUP_GAP];
+			var centre = screenXs[5] / 2;
+			screenXs = screenXs.map(function (v) { return v - centre; });
+			// each colon sits midway between neighbouring groups
+			var colonXs = [(screenXs[1] + screenXs[2]) / 2, (screenXs[3] + screenXs[4]) / 2];
+			var halfWidth = screenXs[5] + 0.5;
 
-           var cubeQuat = cube.quaternion;
-            function animate() 
-            {
-                requestAnimationFrame( animate );
-                checkTime();
-                renderer.render( scene, camera );
-            }
-            animate();
-            function checkTime()
-            {
-                var currentdate = new Date();
-                var currentseconds = currentdate.getSeconds();
-                var currentmilliseconds = currentdate.getMilliseconds();
+			var cubes = screenXs.map(function (sx) {
+				var mesh = new THREE.Mesh(boxGeo, CUBE_MATERIALS);
+				mesh.add(new THREE.LineSegments(edgeGeo, edgeMat));
+				mesh.position.set(0, 0, -sx);
+				scene.add(mesh);
+				return { mesh: mesh, digit: null, anim: null };
+			});
 
-                //console.log(quaternionT);
-                console.log(currentseconds%12);
-                cubeQuat.rotateTowards(quaternionT[currentseconds%12],Math.PI/20);
-            }
+			var dotGeo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
+			var dotMat = new THREE.MeshLambertMaterial({ color: 0x8a909c });
+			colonXs.forEach(function (sx) {
+				[-0.25, 0.25].forEach(function (y) {
+					var d = new THREE.Mesh(dotGeo, dotMat);
+					d.position.set(0, y, -sx);
+					scene.add(d);
+				});
+			});
+
+			function resize() {
+				var w = window.innerWidth, h = window.innerHeight;
+				renderer.setSize(w, h);
+				camera.aspect = w / h;
+				var tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+				var tanH = tanV * camera.aspect;
+				var margin = 1.15;
+				// distance from the front face plane (x = 0.5) needed to fit width and height
+				var dist = Math.max((halfWidth * margin) / tanH, (0.9 * margin) / tanV);
+				camera.position.set(0.5 + dist, 0, 0);
+				camera.lookAt(0, 0, 0);
+				camera.updateProjectionMatrix();
+			}
+			window.addEventListener('resize', resize);
+			resize();
+
+			// ---------------------------------------------------------------
+			// Time source (with debug URL parameters)
+			//   ?speed=N           run N times faster
+			//   ?start=HH:MM:SS    start from this virtual time
+			//   ?digit=n           freeze every cube on digit n (0-11)
+			// ---------------------------------------------------------------
+			var params = new URLSearchParams(location.search);
+			var speed = Math.max(0.01, parseFloat(params.get('speed')) || 1);
+			var frozenDigit = params.has('digit') ? ((parseInt(params.get('digit'), 10) % 12) + 12) % 12 : null;
+			var realStart = Date.now();
+			var virtualStart = realStart;
+			if (params.get('start')) {
+				var p = params.get('start').split(':').map(function (s) { return parseInt(s, 10) || 0; });
+				var d0 = new Date();
+				d0.setHours(p[0] || 0, p[1] || 0, p[2] || 0, 0);
+				virtualStart = d0.getTime();
+			}
+			function now() { return new Date(virtualStart + (Date.now() - realStart) * speed); }
+
+			function digitsFor(date) {
+				var vals = [date.getHours(), date.getMinutes(), date.getSeconds()];
+				var out = [];
+				vals.forEach(function (v) { out.push(Math.floor(v / 12), v % 12); });
+				return out;
+			}
+
+			// ---------------------------------------------------------------
+			// Animation
+			// ---------------------------------------------------------------
+			var TUMBLE_MS = Math.min(420, 800 / speed);
+			var SPIN_MS = Math.min(900, 900 / Math.sqrt(speed));
+
+			function ease(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
+
+			function setDigit(cube, digit, t) {
+				if (cube.digit === digit) return;
+				var q = cube.mesh.quaternion;
+				if (cube.anim) { q.copy(cube.anim.to); cube.anim = null; }   // finish any move in flight
+				var from = q.clone();
+				if (cube.digit !== null && digit === (cube.digit + 1) % 12) {
+					// Normal increment: one 90-degree tumble.
+					var mv = MOVES[cube.digit % 4];
+					cube.anim = { kind: 'tumble', from: from, to: Q[digit], axis: mv.axis, angle: mv.angle, t0: t, dur: TUMBLE_MS };
+				} else {
+					// Reset (4->0, 1->0), first load, or a skipped jump: direct shortest-path spin.
+					cube.anim = { kind: 'spin', from: from, to: Q[digit], t0: t, dur: SPIN_MS };
+				}
+				cube.digit = digit;
+			}
+
+			var tmpQ = new THREE.Quaternion();
+			function stepAnim(cube, t) {
+				var a = cube.anim;
+				if (!a) return;
+				var k = Math.min(1, (t - a.t0) / a.dur);
+				var e = ease(k);
+				var q = cube.mesh.quaternion;
+				if (k >= 1) { q.copy(a.to); cube.anim = null; return; }
+				if (a.kind === 'tumble') {
+					tmpQ.setFromAxisAngle(a.axis, a.angle * e);
+					q.copy(a.from).premultiply(tmpQ);
+				} else {
+					THREE.Quaternion.slerp(a.from, a.to, q, e);
+				}
+			}
+
+			var B12 = '0123456789AB';
+			var readout = document.getElementById('readout');
+			var lastText = '';
+
+			function frame() {
+				requestAnimationFrame(frame);
+				var t = performance.now();
+				var digits = frozenDigit !== null ? [0, 0, 0, 0, 0, 0].map(function () { return frozenDigit; }) : digitsFor(now());
+				for (var i = 0; i < 6; i++) {
+					setDigit(cubes[i], digits[i], t);
+					stepAnim(cubes[i], t);
+				}
+				var text = frozenDigit !== null
+					? 'digit ' + frozenDigit + ' (' + B12[frozenDigit] + ')'
+					: B12[digits[0]] + B12[digits[1]] + ':' + B12[digits[2]] + B12[digits[3]] + ':' + B12[digits[4]] + B12[digits[5]];
+				if (text !== lastText) { readout.textContent = text; lastText = text; }
+				renderer.render(scene, camera);
+			}
+			requestAnimationFrame(frame);
+		})();
 		</script>
 	</body>
 </html>
