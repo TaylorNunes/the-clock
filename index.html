@@ -163,49 +163,83 @@
 			}
 
 			// ---------------------------------------------------------------
-			// Drag to orbit the camera; after IDLE_MS without input it eases back
-			// to the home view (straight on, from +x).
+			// Camera controls: drag to orbit, scroll wheel / pinch to zoom.
+			// After IDLE_MS without input the camera eases back to the home view
+			// (straight on from +x, default distance).
 			// ---------------------------------------------------------------
-			var camRadius = 10;
-			var view = { yaw: 0, pitch: 0 };          // radians; 0,0 = home
-			var DRAG_SPEED = 0.006;                    // radians per pixel
+			var camRadius = 10;                          // home distance, set by resize()
+			var view = { yaw: 0, pitch: 0, zoom: 0 };    // radians, radians, log of distance factor; all 0 = home
+			var DRAG_SPEED = 0.006;                      // radians per pixel
 			var MAX_PITCH = THREE.MathUtils.degToRad(80);
-			var IDLE_MS = 10000, RETURN_TAU = 450;      // wait, then ease back (time constant in ms)
-			var dragging = false, lastX = 0, lastY = 0, lastInput = -Infinity;
+			var MIN_ZOOM = Math.log(0.35), MAX_ZOOM = Math.log(2.5);   // closest / farthest, relative to home
+			var WHEEL_SPEED = 0.0015;
+			var IDLE_MS = 10000, RETURN_TAU = 900;       // wait, then ease back (time constant in ms)
+			var pointers = new Map();                    // active pointerId -> {x, y}
+			var pinchDist = 0, lastInput = -Infinity;
 
 			function placeCamera() {
-				var cp = Math.cos(view.pitch);
-				camera.position.set(camRadius * cp * Math.cos(view.yaw), camRadius * Math.sin(view.pitch), camRadius * cp * Math.sin(view.yaw));
+				var r = camRadius * Math.exp(view.zoom), cp = Math.cos(view.pitch);
+				camera.position.set(r * cp * Math.cos(view.yaw), r * Math.sin(view.pitch), r * cp * Math.sin(view.yaw));
 				camera.lookAt(0, 0, 0);
+			}
+			function zoomBy(dLog) { view.zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, view.zoom + dLog)); }
+			function twoPointerDist() {
+				var p = Array.from(pointers.values());
+				return Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
 			}
 
 			var canvas = renderer.domElement;
 			canvas.style.touchAction = 'none';
 			canvas.style.cursor = 'grab';
 			canvas.addEventListener('pointerdown', function (e) {
-				dragging = true; lastX = e.clientX; lastY = e.clientY; lastInput = performance.now();
+				pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 				canvas.setPointerCapture(e.pointerId);
+				if (pointers.size === 2) pinchDist = twoPointerDist();
 				canvas.style.cursor = 'grabbing';
+				lastInput = performance.now();
 			});
 			canvas.addEventListener('pointermove', function (e) {
-				if (!dragging) return;
-				view.yaw += (e.clientX - lastX) * DRAG_SPEED;
-				view.yaw = Math.atan2(Math.sin(view.yaw), Math.cos(view.yaw));   // keep in (-pi, pi] so the return takes the short way
-				view.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, view.pitch + (e.clientY - lastY) * DRAG_SPEED));
-				lastX = e.clientX; lastY = e.clientY; lastInput = performance.now();
+				var p = pointers.get(e.pointerId);
+				if (!p) return;
+				var dx = e.clientX - p.x, dy = e.clientY - p.y;
+				p.x = e.clientX; p.y = e.clientY;
+				if (pointers.size >= 2) {
+					// pinch: fingers apart = zoom in
+					var d = twoPointerDist();
+					if (pinchDist > 0 && d > 0) zoomBy(-Math.log(d / pinchDist));
+					pinchDist = d;
+				} else {
+					view.yaw += dx * DRAG_SPEED;
+					view.yaw = Math.atan2(Math.sin(view.yaw), Math.cos(view.yaw));   // keep in (-pi, pi] so the return takes the short way
+					view.pitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, view.pitch + dy * DRAG_SPEED));
+				}
+				lastInput = performance.now();
 			});
-			function endDrag() { dragging = false; lastInput = performance.now(); canvas.style.cursor = 'grab'; }
-			canvas.addEventListener('pointerup', endDrag);
-			canvas.addEventListener('pointercancel', endDrag);
+			function endPointer(e) {
+				pointers.delete(e.pointerId);
+				pinchDist = 0;
+				if (pointers.size === 0) canvas.style.cursor = 'grab';
+				lastInput = performance.now();
+			}
+			canvas.addEventListener('pointerup', endPointer);
+			canvas.addEventListener('pointercancel', endPointer);
+			canvas.addEventListener('wheel', function (e) {
+				e.preventDefault();
+				var lines = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;   // normalise line/page scrolling to pixels
+				zoomBy(e.deltaY * lines * WHEEL_SPEED);                              // scroll down = zoom out
+				lastInput = performance.now();
+			}, { passive: false });
 
 			var lastFrame = performance.now();
 			function updateView(t) {
 				var dt = Math.min(100, t - lastFrame);
 				lastFrame = t;
-				if (!dragging && t - lastInput > IDLE_MS && (view.yaw !== 0 || view.pitch !== 0)) {
+				if (pointers.size === 0 && t - lastInput > IDLE_MS && (view.yaw || view.pitch || view.zoom)) {
 					var k = Math.exp(-dt / RETURN_TAU);
-					view.yaw *= k; view.pitch *= k;
-					if (Math.abs(view.yaw) < 1e-4 && Math.abs(view.pitch) < 1e-4) { view.yaw = 0; view.pitch = 0; }
+					view.yaw *= k; view.pitch *= k; view.zoom *= k;
+					if (Math.abs(view.yaw) < 1e-4 && Math.abs(view.pitch) < 1e-4 && Math.abs(view.zoom) < 1e-4) {
+						view.yaw = 0; view.pitch = 0; view.zoom = 0;
+					}
 				}
 				placeCamera();
 			}
