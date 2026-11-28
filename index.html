@@ -101,7 +101,7 @@
 				return tex;
 			}
 
-			var blankMat = new THREE.MeshLambertMaterial({ color: 0x3a3f4b });
+			var blankMat = new THREE.MeshLambertMaterial({ color: FACE_COLOR });   // same off-white as the glyph faces
 			function glyphMat(rows, rot) { return new THREE.MeshLambertMaterial({ map: glyphTexture(rows, rot) }); }
 			// BoxGeometry material order: +x, -x, +y, -y, +z, -z
 			var CUBE_MATERIALS = [
