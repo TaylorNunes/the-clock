@@ -170,7 +170,7 @@
 			var view = { yaw: 0, pitch: 0 };          // radians; 0,0 = home
 			var DRAG_SPEED = 0.006;                    // radians per pixel
 			var MAX_PITCH = THREE.MathUtils.degToRad(80);
-			var IDLE_MS = 3000, RETURN_TAU = 450;      // wait, then ease back (time constant in ms)
+			var IDLE_MS = 10000, RETURN_TAU = 450;      // wait, then ease back (time constant in ms)
 			var dragging = false, lastX = 0, lastY = 0, lastInput = -Infinity;
 
 			function placeCamera() {
