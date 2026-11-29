@@ -76,7 +76,7 @@
 
 			// ---------------------------------------------------------------
 			// Face textures. rotationCW is how far the glyph is turned (clockwise)
-			// on its face so that digits 0, 1, 2 read: T upright, L 180, U 90 CCW.
+			// on its face so that digits 0, 1, 2 read: T upright, L 180, U upside down.
 			// ---------------------------------------------------------------
 			var FACE_COLOR = '#ece6d6', INK = '#1d2028';
 
@@ -108,7 +108,7 @@
 				glyphMat(GLYPHS.T, 0),    // +x : T      (digits 0, 3, 6, 9)
 				blankMat,                 // -x
 				blankMat,                 // +y
-				glyphMat(GLYPHS.N, 90),   // -y : U      (digits 2, 5, 8, 11)
+				glyphMat(GLYPHS.N, 0),    // -y : U      (digits 2, 5, 8, 11)
 				glyphMat(GLYPHS.L, 180),  // +z : L      (digits 1, 4, 7, 10)
 				blankMat                  // -z
 			];
